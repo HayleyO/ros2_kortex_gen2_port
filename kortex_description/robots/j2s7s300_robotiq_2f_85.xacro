@@ -19,6 +19,7 @@
   <xacro:arg name="isaac_joint_commands" default="/isaac_joint_commands"/>
   <xacro:arg name="isaac_joint_states" default="/isaac_joint_states"/>
   <xacro:arg name="prefix" default=""/>
+  <xacro:arg name="gripper" default="robotiq_2f_85"/>
   <!-- Serial port for the Robotiq gripper.
        beep/boop robots use /dev/tty_gripper; others use /dev/robotiq -->
   <xacro:arg name="gripper_com_port" default="/dev/robotiq"/>
@@ -36,7 +37,7 @@
     sim_isaac="$(arg sim_isaac)"
     isaac_joint_commands="$(arg isaac_joint_commands)"
     isaac_joint_states="$(arg isaac_joint_states)"
-    gripper="robotiq_2f_85"
+    gripper="$(arg gripper)"
     gripper_com_port="$(arg gripper_com_port)">
     <origin xyz="0 0 0" rpy="0 0 0"/>
   </xacro:load_j2s7s300>

@@ -15,7 +15,7 @@
     - Self-contained (no kinova_description package dependency)
     - ros2_control block via j2s7s300.ros2_control.xacro
     - Joint names follow Gen3 convention: ${prefix}joint_N (no underscore separator)
-    - Kinova finger set removed - Robotiq 2F-85 is attached by kortex_robot.xacro
+    - Kinova finger set removed - Robotiq 2F-85 is attached via gripper param
 -->
 <robot name="j2s7s300_arm" xmlns:xacro="http://ros.org/wiki/xacro">
 
@@ -57,7 +57,7 @@
       <child link="${prefix}link_base"/>
     </joint>
 
-    <!--  Links -->
+    <!-- Links -->
 
     <link name="${prefix}link_base">
       <inertial>
@@ -251,22 +251,14 @@
       </collision>
     </link>
 
-    <!--  Joints -->
+    <!-- Joints -->
     <!--
       All kinematic values from kinova-ros j2s7s300.xacro (noetic-devel).
-      J_PI in kinova-ros = pi, so we use ${pi} directly.
-      Velocity limits converted: 36 deg/s = 0.6283 rad/s, 48 deg/s = 0.8378 rad/s
-      Joint 2 limits: 47..313 deg → converted to radians and shifted to [-pi, pi]:
-        lower = 47/180*pi - 2*pi ≈ -5.46  →  kinova reports [47°,313°] in [0,360) space
-        We keep raw radian equivalents: lower=0.8203, upper=5.4629
-        NOTE: the Gen2 API reports all joints in [0,360). The hardware interface
-        wraps to [-180,180] for ROS convention. Joint limits here are set to
-        continuous (2*pi) to avoid ros2_control rejecting valid commands - the
-        actual physical limits are enforced by the arm firmware.
+      Velocity limits: 36 deg/s = 0.6283 rad/s, 48 deg/s = 0.8378 rad/s
+      All joints continuous - Gen2 API reports in [0,360), firmware enforces limits.
     -->
 
     <joint name="${prefix}joint_1" type="continuous">
-      <!-- origin from kinova-ros: xyz="0 0 0.15675" rpy="0 pi 0" -->
       <origin xyz="0 0 0.15675" rpy="0 ${pi} 0"/>
       <parent link="${prefix}link_base"/>
       <child link="${prefix}link_1"/>
@@ -275,7 +267,6 @@
     </joint>
 
     <joint name="${prefix}joint_2" type="continuous">
-      <!-- origin from kinova-ros: xyz="0 0.0016 -0.11875" rpy="-pi/2 0 pi" -->
       <origin xyz="0 0.0016 -0.11875" rpy="${-pi/2} 0 ${pi}"/>
       <parent link="${prefix}link_1"/>
       <child link="${prefix}link_2"/>
@@ -284,7 +275,6 @@
     </joint>
 
     <joint name="${prefix}joint_3" type="continuous">
-      <!-- origin from kinova-ros: xyz="0 -0.205 0" rpy="-pi/2 0 0" -->
       <origin xyz="0 -0.205 0" rpy="${-pi/2} 0 0"/>
       <parent link="${prefix}link_2"/>
       <child link="${prefix}link_3"/>
@@ -293,7 +283,6 @@
     </joint>
 
     <joint name="${prefix}joint_4" type="continuous">
-      <!-- origin from kinova-ros: xyz="0 0 -0.205" rpy="pi/2 0 pi" -->
       <origin xyz="0 0 -0.205" rpy="${pi/2} 0 ${pi}"/>
       <parent link="${prefix}link_3"/>
       <child link="${prefix}link_4"/>
@@ -302,7 +291,6 @@
     </joint>
 
     <joint name="${prefix}joint_5" type="continuous">
-      <!-- origin from kinova-ros: xyz="0 0.2073 -0.0114" rpy="-pi/2 0 pi" -->
       <origin xyz="0 0.2073 -0.0114" rpy="${-pi/2} 0 ${pi}"/>
       <parent link="${prefix}link_4"/>
       <child link="${prefix}link_5"/>
@@ -311,7 +299,6 @@
     </joint>
 
     <joint name="${prefix}joint_6" type="continuous">
-      <!-- origin from kinova-ros: xyz="0 0 -0.10375" rpy="pi/2 0 pi" -->
       <origin xyz="0 0 -0.10375" rpy="${pi/2} 0 ${pi}"/>
       <parent link="${prefix}link_5"/>
       <child link="${prefix}link_6"/>
@@ -320,7 +307,6 @@
     </joint>
 
     <joint name="${prefix}joint_7" type="continuous">
-      <!-- origin from kinova-ros: xyz="0 0.10375 0" rpy="-pi/2 0 pi" -->
       <origin xyz="0 0.10375 0" rpy="${-pi/2} 0 ${pi}"/>
       <parent link="${prefix}link_6"/>
       <child link="${prefix}link_7"/>
@@ -329,13 +315,39 @@
     </joint>
 
     <!-- End effector frame - gripper parent link -->
-    <!-- origin from kinova-ros: xyz="0 0 -0.1600" rpy="pi 0 pi/2" -->
     <link name="${prefix}end_effector_link"/>
     <joint name="${prefix}end_effector" type="fixed">
       <origin xyz="0 0 -0.1600" rpy="${pi} 0 ${pi/2}"/>
       <parent link="${prefix}link_7"/>
       <child link="${prefix}end_effector_link"/>
     </joint>
+
+    <!-- Load gripper if specified -->
+    <xacro:unless value="${not gripper}">
+      <xacro:include filename="$(find kortex_description)/grippers/${gripper}/urdf/${gripper}_macro.xacro"/>
+      <xacro:load_gripper
+        parent="${prefix}end_effector_link"
+        prefix="${prefix}"
+        use_fake_hardware="${use_fake_hardware}"
+        fake_sensor_commands="${fake_sensor_commands}"
+        sim_gazebo="${sim_gazebo}"
+        sim_isaac="${sim_isaac}"
+        isaac_joint_commands="${isaac_joint_commands}"
+        isaac_joint_states="${isaac_joint_states}"
+        com_port="${gripper_com_port}"
+        use_internal_bus_gripper_comm="false"/>
+    </xacro:unless>
+
+    <!-- If no gripper, define tool frame -->
+    <xacro:if value="${not gripper}">
+      <link name="${prefix}tool_frame"/>
+      <joint name="${prefix}tool_frame_joint" type="fixed">
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <parent link="${prefix}end_effector_link"/>
+        <child link="${prefix}tool_frame"/>
+        <axis xyz="0 0 0"/>
+      </joint>
+    </xacro:if>
 
   </xacro:macro>
 

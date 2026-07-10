@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<robot name="j2s7s300" xmlns:xacro="http://ros.org/wiki/xacro">
+
+  <xacro:arg name="use_fake_hardware" default="false"/>
+  <xacro:arg name="fake_sensor_commands" default="false"/>
+  <xacro:arg name="gripper" default="robotiq_2f_85"/>
+  <xacro:arg name="gripper_joint_name" default="robotiq_85_left_knuckle_joint"/>
+  <xacro:arg name="gripper_com_port" default="/dev/robotiq"/>
+  <xacro:arg name="use_internal_bus_gripper_comm" default="false"/>
+  <xacro:arg name="gripper" default="robotiq_2f_85"/>
+  <xacro:include filename="$(find kortex_description)/robots/j2s7s300_robotiq_2f_85.xacro"/>
+
+</robot>

@@ -1,0 +1,34 @@
+# MoveIt controller manager configuration for j2s7s300 + Robotiq 2F-85 (serial).
+#
+# Adapted from kinova_gen3_7dof_robotiq_2f_85_moveit_config/config/moveit_controllers.yaml
+# Original: Kinovarobotics/ros2_kortex (Apache 2.0)
+# Modifications: AABL Lab
+#   - No twist_controller / fault_controller (Gen2 USB API)
+#   - Joint names match j2s7s300 ros2_control setup
+
+moveit_controller_manager: moveit_simple_controller_manager/MoveItSimpleControllerManager
+
+moveit_simple_controller_manager:
+  controller_names:
+    - joint_trajectory_controller
+    - robotiq_gripper_controller
+
+  joint_trajectory_controller:
+    type: FollowJointTrajectory
+    action_ns: follow_joint_trajectory
+    default: true
+    joints:
+      - joint_1
+      - joint_2
+      - joint_3
+      - joint_4
+      - joint_5
+      - joint_6
+      - joint_7
+
+  robotiq_gripper_controller:
+    type: GripperCommand
+    action_ns: gripper_cmd
+    default: true
+    joints:
+      - robotiq_85_left_knuckle_joint

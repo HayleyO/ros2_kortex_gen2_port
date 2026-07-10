@@ -1,4 +1,4 @@
-// Copyright 2024, AABL Lab
+// Copyright 2026, AABL Lab
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -12,15 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//----------------------------------------------------------------------
-/*!\file
- *
- * \brief ros2_control hardware interface for Kinova Gen2 (Jaco2/Mico) arms.
- *        See gen2_hardware_interface.hpp for design notes.
- *
- */
-//----------------------------------------------------------------------
-
 #include <dlfcn.h>
 
 #include <cmath>
@@ -29,22 +20,22 @@
 #include <vector>
 
 #include "kortex_driver/gen2_hardware_interface.hpp"
-#include "kortex_driver/kortex_math_util.hpp"  // reuse toRad / toDeg helpers
+#include "kortex_driver/kortex_math_util.hpp"
 
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 namespace
 {
-// File-scope logger — same pattern as KortexMultiInterfaceHardware.
 const rclcpp::Logger LOGGER = rclcpp::get_logger("Gen2HardwareInterface");
 
-// Default path to the Gen2 USB API shared library installed by kinova-ros.
-// Users can override via <param name="api_lib_path"> in the URDF.
 constexpr char DEFAULT_API_LIB[] = "Kinova.API.USBCommandLayerUbuntu.so";
 
-// Gen2 API success code
 constexpr int GEN2_API_SUCCESS = 1;
+
+// GENERALCONTROL_TYPE enum values from KinovaTypes.h
+constexpr int GENERALCONTROL_POSITION = 0;
+constexpr int GENERALCONTROL_TORQUE   = 1;
 }  // namespace
 
 namespace kortex_driver
@@ -64,23 +55,14 @@ CallbackReturn Gen2HardwareInterface::on_init(
 
   info_ = params.hardware_info;
 
-  // ── Read URDF hardware parameters ────────────────────────────────────────
-
-  // robot_type — informational; logged so it shows up in driver output
   robot_type_ = info_.hardware_parameters.count("robot_type")
-    ? info_.hardware_parameters.at("robot_type")
-    : "j2s7s300";
+    ? info_.hardware_parameters.at("robot_type") : "j2s7s300";
   RCLCPP_INFO(LOGGER, "robot_type: '%s'", robot_type_.c_str());
 
-  // api_lib_path — allow override for non-standard install locations
   api_lib_path_ = info_.hardware_parameters.count("api_lib_path")
-    ? info_.hardware_parameters.at("api_lib_path")
-    : DEFAULT_API_LIB;
+    ? info_.hardware_parameters.at("api_lib_path") : DEFAULT_API_LIB;
   RCLCPP_INFO(LOGGER, "api_lib_path: '%s'", api_lib_path_.c_str());
 
-  // ── Count arm joints (everything declared in <ros2_control>) ────────────
-  // The Robotiq gripper is handled by a separate hardware interface, so every
-  // joint listed here is an arm joint.
   num_arm_joints_ = info_.joints.size();
   RCLCPP_INFO(LOGGER, "Number of arm joints: %zu", num_arm_joints_);
 
@@ -89,9 +71,7 @@ CallbackReturn Gen2HardwareInterface::on_init(
     return CallbackReturn::ERROR;
   }
 
-  // ── Validate joint interface declarations ────────────────────────────────
   for (const auto & joint : info_.joints) {
-    // Require at least one position command interface
     bool has_pos_cmd = false;
     for (const auto & ci : joint.command_interfaces) {
       if (ci.name == hardware_interface::HW_IF_POSITION) {
@@ -100,19 +80,16 @@ CallbackReturn Gen2HardwareInterface::on_init(
         ci.name != hardware_interface::HW_IF_VELOCITY &&
         ci.name != hardware_interface::HW_IF_EFFORT)
       {
-        RCLCPP_WARN(
-          LOGGER, "Joint '%s' has unexpected command interface '%s' — ignoring.",
+        RCLCPP_WARN(LOGGER, "Joint '%s' has unexpected command interface '%s' — ignoring.",
           joint.name.c_str(), ci.name.c_str());
       }
     }
     if (!has_pos_cmd) {
-      RCLCPP_FATAL(
-        LOGGER, "Joint '%s' is missing required 'position' command interface.",
+      RCLCPP_FATAL(LOGGER, "Joint '%s' is missing required 'position' command interface.",
         joint.name.c_str());
       return CallbackReturn::ERROR;
     }
 
-    // Require position state interface
     bool has_pos_state = false;
     for (const auto & si : joint.state_interfaces) {
       if (si.name == hardware_interface::HW_IF_POSITION) {
@@ -120,27 +97,104 @@ CallbackReturn Gen2HardwareInterface::on_init(
       }
     }
     if (!has_pos_state) {
-      RCLCPP_FATAL(
-        LOGGER, "Joint '%s' is missing required 'position' state interface.",
+      RCLCPP_FATAL(LOGGER, "Joint '%s' is missing required 'position' state interface.",
         joint.name.c_str());
       return CallbackReturn::ERROR;
     }
   }
 
-  // ── Allocate storage ─────────────────────────────────────────────────────
   arm_positions_.assign(num_arm_joints_, std::numeric_limits<double>::quiet_NaN());
   arm_velocities_.assign(num_arm_joints_, std::numeric_limits<double>::quiet_NaN());
   arm_efforts_.assign(num_arm_joints_, std::numeric_limits<double>::quiet_NaN());
   arm_commands_positions_.assign(num_arm_joints_, std::numeric_limits<double>::quiet_NaN());
   arm_commands_velocities_.assign(num_arm_joints_, 0.0);
 
-  // ── Load libkinovadrv.so and resolve function pointers ───────────────────
   if (!loadApiLibrary()) {
     return CallbackReturn::ERROR;
   }
 
+  // ── Torque mode service ───────────────────────────────────────────────────
+  // Created here (not on_activate) so it's available immediately after init.
+  // The service does nothing until api_initialized_ is true.
+  service_node_ = std::make_shared<rclcpp::Node>("gen2_torque_mode_service");
+  torque_mode_srv_ = service_node_->create_service<std_srvs::srv::SetBool>(
+    "set_torque_mode",
+    [this](
+      const std_srvs::srv::SetBool::Request::SharedPtr req,
+      std_srvs::srv::SetBool::Response::SharedPtr res)
+    {
+      handleSetTorqueMode(req, res);
+    });
+  RCLCPP_INFO(LOGGER, "Torque mode service ready at /set_torque_mode");
+
   RCLCPP_INFO(LOGGER, "Gen2HardwareInterface initialized successfully.");
   return CallbackReturn::SUCCESS;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  handleSetTorqueMode  (service callback)
+// ─────────────────────────────────────────────────────────────────────────────
+void Gen2HardwareInterface::handleSetTorqueMode(
+  const std_srvs::srv::SetBool::Request::SharedPtr req,
+  std_srvs::srv::SetBool::Response::SharedPtr res)
+{
+  if (!api_initialized_) {
+    res->success = false;
+    res->message = "API not initialized — arm not connected.";
+    RCLCPP_WARN(LOGGER, "set_torque_mode called but API not initialized.");
+    return;
+  }
+
+  if (req->data) {
+    block_write_ = true;
+
+    // Zero torque sensors on all 7 actuators before switching modes
+    // Actuator addresses for j2s7s300 are 16-22
+    for (int addr = 16; addr <= 22; ++addr) {
+      SetTorqueZero_(addr);
+    }
+
+    int ret = SwitchTrajectoryTorque_(GENERALCONTROL_TORQUE);
+    if (ret == GEN2_API_SUCCESS) {
+      torque_mode_active_ = true;
+      res->success = true;
+      res->message = "Switched to TORQUE (compliant) mode.";
+      RCLCPP_INFO(LOGGER, "Arm switched to TORQUE (compliant) mode.");
+    } else {
+      block_write_ = false;
+      res->success = false;
+      res->message = "SwitchTrajectoryTorque(TORQUE) failed, error " + std::to_string(ret);
+      RCLCPP_ERROR(LOGGER, "%s", res->message.c_str());
+    }
+  } else {
+    int ret = SetAngularControl_();
+    if (ret != GEN2_API_SUCCESS) {
+      RCLCPP_WARN(LOGGER, "SetAngularControl() returned %d.", ret);
+    }
+    ret = SwitchTrajectoryTorque_(GENERALCONTROL_POSITION);
+    if (ret == GEN2_API_SUCCESS) {
+      torque_mode_active_ = false;
+      AngularPosition cur;
+      if (GetAngularPosition_(cur) == GEN2_API_SUCCESS) {
+        const float raw[7] = {
+          cur.Actuators.Actuator1, cur.Actuators.Actuator2, cur.Actuators.Actuator3,
+          cur.Actuators.Actuator4, cur.Actuators.Actuator5, cur.Actuators.Actuator6,
+          cur.Actuators.Actuator7,
+        };
+        for (std::size_t i = 0; i < num_arm_joints_; ++i) {
+          arm_commands_positions_[i] = wrapDeg(static_cast<double>(raw[i])) * DEG_TO_RAD;
+        }
+      }
+      block_write_ = false;
+      res->success = true;
+      res->message = "Switched to POSITION control.";
+      RCLCPP_INFO(LOGGER, "Arm switched back to POSITION control.");
+    } else {
+      res->success = false;
+      res->message = "SwitchTrajectoryTorque(POSITION) failed, error " + std::to_string(ret);
+      RCLCPP_ERROR(LOGGER, "%s", res->message.c_str());
+    }
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -153,8 +207,6 @@ Gen2HardwareInterface::export_state_interfaces()
 
   for (std::size_t i = 0; i < num_arm_joints_; ++i) {
     const std::string & name = info_.joints[i].name;
-    RCLCPP_DEBUG(LOGGER, "Exporting state interfaces for joint: %s", name.c_str());
-
     state_interfaces.emplace_back(
       hardware_interface::StateInterface(name, hardware_interface::HW_IF_POSITION,
         &arm_positions_[i]));
@@ -179,12 +231,9 @@ Gen2HardwareInterface::export_command_interfaces()
 
   for (std::size_t i = 0; i < num_arm_joints_; ++i) {
     const std::string & name = info_.joints[i].name;
-
     command_interfaces.emplace_back(
       hardware_interface::CommandInterface(name, hardware_interface::HW_IF_POSITION,
         &arm_commands_positions_[i]));
-    // Velocity command exported for controller compatibility; the Gen2 API
-    // accepts velocity trajectories but we start with position-only control.
     command_interfaces.emplace_back(
       hardware_interface::CommandInterface(name, hardware_interface::HW_IF_VELOCITY,
         &arm_commands_velocities_[i]));
@@ -201,7 +250,6 @@ CallbackReturn Gen2HardwareInterface::on_activate(
 {
   RCLCPP_INFO(LOGGER, "Activating Gen2HardwareInterface...");
 
-  // ── Initialize the USB API ───────────────────────────────────────────────
   int result = InitAPI_();
   if (result != GEN2_API_SUCCESS) {
     RCLCPP_FATAL(LOGGER, "InitAPI() failed with error code %d. "
@@ -210,18 +258,14 @@ CallbackReturn Gen2HardwareInterface::on_activate(
   }
   RCLCPP_INFO(LOGGER, "Gen2 USB API initialized (InitAPI returned %d).", result);
 
-  // Give the API a moment to enumerate the device (mirrors kinova_api.cpp)
   using namespace std::chrono_literals;
   std::this_thread::sleep_for(2000ms);
 
-  // Take control of the arm away from the joystick
   result = StartControlAPI_();
   if (result != GEN2_API_SUCCESS) {
-    RCLCPP_WARN(LOGGER, "StartControlAPI() returned %d (non-fatal, arm may already be under "
-      "API control).", result);
+    RCLCPP_WARN(LOGGER, "StartControlAPI() returned %d (non-fatal).", result);
   }
 
-  // Switch to angular (joint) control mode
   result = SetAngularControl_();
   if (result != GEN2_API_SUCCESS) {
     RCLCPP_FATAL(LOGGER, "SetAngularControl() failed with error code %d.", result);
@@ -231,7 +275,6 @@ CallbackReturn Gen2HardwareInterface::on_activate(
 
   api_initialized_ = true;
 
-  // ── Seed state and commands from current arm position ───────────────────
   AngularPosition current_pos;
   result = GetAngularPosition_(current_pos);
   if (result != GEN2_API_SUCCESS) {
@@ -241,8 +284,6 @@ CallbackReturn Gen2HardwareInterface::on_activate(
     return CallbackReturn::ERROR;
   }
 
-  // AngularPosition.Actuators is a struct with fields Actuator1..Actuator7.
-  // We pull them out via a helper array to avoid 7 separate if-branches.
   const float raw_deg[7] = {
     current_pos.Actuators.Actuator1,
     current_pos.Actuators.Actuator2,
@@ -255,22 +296,21 @@ CallbackReturn Gen2HardwareInterface::on_activate(
 
   for (std::size_t i = 0; i < num_arm_joints_; ++i) {
     double rad = wrapDeg(static_cast<double>(raw_deg[i])) * DEG_TO_RAD;
-    arm_positions_[i]          = rad;
-    arm_velocities_[i]         = 0.0;
-    arm_efforts_[i]            = 0.0;
-    // Seed commands to current position so the arm doesn't move on startup
-    arm_commands_positions_[i] = rad;
+    arm_positions_[i]           = rad;
+    arm_velocities_[i]          = 0.0;
+    arm_efforts_[i]             = 0.0;
+    arm_commands_positions_[i]  = rad;
     arm_commands_velocities_[i] = 0.0;
   }
 
-  first_pass_ = true;
-  block_write_ = false;
+  first_pass_         = true;
+  block_write_        = false;
+  torque_mode_active_ = false;
 
   RCLCPP_INFO(LOGGER, "Gen2HardwareInterface activated. Initial joint positions (deg):");
   for (std::size_t i = 0; i < num_arm_joints_; ++i) {
     RCLCPP_INFO(LOGGER, "  %s: %.2f deg",
-      info_.joints[i].name.c_str(),
-      arm_positions_[i] * RAD_TO_DEG);
+      info_.joints[i].name.c_str(), arm_positions_[i] * RAD_TO_DEG);
   }
 
   return CallbackReturn::SUCCESS;
@@ -287,9 +327,13 @@ CallbackReturn Gen2HardwareInterface::on_deactivate(
   block_write_ = true;
 
   if (api_initialized_) {
-    // Clear any pending trajectory so the arm stops cleanly
+    // If still in torque mode, switch back first
+    if (torque_mode_active_) {
+      SetAngularControl_();
+      SwitchTrajectoryTorque_(GENERALCONTROL_POSITION);
+      torque_mode_active_ = false;
+    }
     EraseAllTrajectories_();
-    // Release joystick / API control
     StopControlAPI_();
     CloseAPI_();
     api_initialized_ = false;
@@ -309,7 +353,9 @@ return_type Gen2HardwareInterface::read(
     return return_type::OK;
   }
 
-  // ── Positions ────────────────────────────────────────────────────────────
+  // Spin the service node so torque mode requests are handled in the control loop
+  rclcpp::spin_some(service_node_);
+
   AngularPosition pos;
   if (GetAngularPosition_(pos) == GEN2_API_SUCCESS) {
     const float raw[7] = {
@@ -325,7 +371,6 @@ return_type Gen2HardwareInterface::read(
       "GetAngularPosition() failed — keeping last known position.");
   }
 
-  // ── Velocities ───────────────────────────────────────────────────────────
   AngularPosition vel;
   if (GetAngularVelocity_(vel) == GEN2_API_SUCCESS) {
     const float raw[7] = {
@@ -338,7 +383,6 @@ return_type Gen2HardwareInterface::read(
     }
   }
 
-  // ── Efforts (joint torques) ───────────────────────────────────────────────
   AngularPosition force;
   if (GetAngularForce_(force) == GEN2_API_SUCCESS) {
     const float raw[7] = {
@@ -347,12 +391,10 @@ return_type Gen2HardwareInterface::read(
       force.Actuators.Actuator7,
     };
     for (std::size_t i = 0; i < num_arm_joints_; ++i) {
-      arm_efforts_[i] = static_cast<double>(raw[i]);  // already in N·m
+      arm_efforts_[i] = static_cast<double>(raw[i]);
     }
   }
 
-  // On the very first read, seed commands from actual position so the
-  // joint_trajectory_controller doesn't lurch when it first activates.
   if (first_pass_) {
     first_pass_ = false;
     for (std::size_t i = 0; i < num_arm_joints_; ++i) {
@@ -371,11 +413,22 @@ return_type Gen2HardwareInterface::read(
 return_type Gen2HardwareInterface::write(
   const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
 {
-  if (block_write_ || !api_initialized_) {
+  if (!api_initialized_) {
     return return_type::OK;
   }
 
-  // Sanity: skip write if any command is still NaN (controller not yet ready)
+  // In torque mode: send zero torques continuously so gravity compensation
+  // keeps the arm compliant. Without this the arm stays rigid.
+  if (torque_mode_active_) {
+    float zero_torques[70] = {};  // zero-initialized
+    SendAngularTorqueCommand_(zero_torques);
+    return return_type::OK;
+  }
+
+  if (block_write_) {
+    return return_type::OK;
+  }
+
   for (std::size_t i = 0; i < num_arm_joints_; ++i) {
     if (std::isnan(arm_commands_positions_[i])) {
       return return_type::OK;
@@ -387,24 +440,15 @@ return_type Gen2HardwareInterface::write(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  sendJointPositionCommands  (private)
+//  sendJointPositionCommands
 // ─────────────────────────────────────────────────────────────────────────────
 void Gen2HardwareInterface::sendJointPositionCommands()
 {
-  // Build a TrajectoryPoint with ANGULAR_POSITION type.
-  // As noted in the Gen2 API docs: "always memset to 0 first; there are no
-  // default values — random bytes will be sent to the arm otherwise."
   TrajectoryPoint point;
   memset(&point, 0, sizeof(point));
-
-  point.InitStruct();  // zero-fills via the struct's own helper if present;
-                       // the memset above is the belt-and-suspenders guard
-
+  point.InitStruct();
   point.Position.Type = ANGULAR_POSITION;
 
-  // Convert radians → degrees, then wrap to [0, 360) as the Gen2 API expects.
-  // kinova-ros uses wrapDegreesFromZeroTo360 for commands (not wrapDeg which
-  // gives [-180, 180]).  We replicate that here.
   const double cmd_deg[7] = {
     KortexMathUtil::wrapDegreesFromZeroTo360(arm_commands_positions_[0] * RAD_TO_DEG),
     KortexMathUtil::wrapDegreesFromZeroTo360(arm_commands_positions_[1] * RAD_TO_DEG),
@@ -423,9 +467,6 @@ void Gen2HardwareInterface::sendJointPositionCommands()
   point.Position.Actuators.Actuator6 = static_cast<float>(cmd_deg[5]);
   point.Position.Actuators.Actuator7 = static_cast<float>(cmd_deg[6]);
 
-  // Fingers: we control them via a separate hardware interface, but the Gen2
-  // API still requires finger fields to be set.  Leave them at 0 (fully open)
-  // when no gripper is under our control.
   point.Position.Fingers.Finger1 = 0.0f;
   point.Position.Fingers.Finger2 = 0.0f;
   point.Position.Fingers.Finger3 = 0.0f;
@@ -438,38 +479,32 @@ void Gen2HardwareInterface::sendJointPositionCommands()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  loadApiLibrary  (private)
+//  loadApiLibrary
 // ─────────────────────────────────────────────────────────────────────────────
 bool Gen2HardwareInterface::loadApiLibrary()
 {
-  // RTLD_NOW  — resolve all symbols immediately so we catch missing exports
-  //             at load time rather than at the first API call.
-  // RTLD_GLOBAL — make the library's symbols visible to other loaded libs
-  //               (required by libkinovadrv.so's internal structure).
   api_handle_ = dlopen(api_lib_path_.c_str(), RTLD_NOW | RTLD_GLOBAL);
   if (!api_handle_) {
-    RCLCPP_FATAL(LOGGER,
-      "Failed to open Gen2 API library '%s': %s\n"
-      "  → Is kinova-ros installed and libkinovadrv.so present?\n"
-      "  → Try: sudo ldconfig && ls %s",
-      api_lib_path_.c_str(), dlerror(), api_lib_path_.c_str());
+    RCLCPP_FATAL(LOGGER, "Failed to open Gen2 API library '%s': %s",
+      api_lib_path_.c_str(), dlerror());
     return false;
   }
   RCLCPP_INFO(LOGGER, "Loaded Gen2 API library: %s", api_lib_path_.c_str());
 
-  // Resolve all required function pointers.  If any are missing the .so is
-  // corrupt or the wrong version.
   bool ok = true;
-  ok &= resolveSymbol(InitAPI_,               "InitAPI");
-  ok &= resolveSymbol(CloseAPI_,              "CloseAPI");
-  ok &= resolveSymbol(StartControlAPI_,       "StartControlAPI");
-  ok &= resolveSymbol(StopControlAPI_,        "StopControlAPI");
-  ok &= resolveSymbol(SetAngularControl_,     "SetAngularControl");
-  ok &= resolveSymbol(GetAngularPosition_,    "GetAngularPosition");
-  ok &= resolveSymbol(GetAngularVelocity_,    "GetAngularVelocity");
-  ok &= resolveSymbol(GetAngularForce_,       "GetAngularForce");
-  ok &= resolveSymbol(SendAdvanceTrajectory_, "SendAdvanceTrajectory");
-  ok &= resolveSymbol(EraseAllTrajectories_,  "EraseAllTrajectories");
+  ok &= resolveSymbol(InitAPI_,                "InitAPI");
+  ok &= resolveSymbol(CloseAPI_,               "CloseAPI");
+  ok &= resolveSymbol(StartControlAPI_,        "StartControlAPI");
+  ok &= resolveSymbol(StopControlAPI_,         "StopControlAPI");
+  ok &= resolveSymbol(SetAngularControl_,      "SetAngularControl");
+  ok &= resolveSymbol(GetAngularPosition_,     "GetAngularPosition");
+  ok &= resolveSymbol(GetAngularVelocity_,     "GetAngularVelocity");
+  ok &= resolveSymbol(GetAngularForce_,        "GetAngularForce");
+  ok &= resolveSymbol(SendAdvanceTrajectory_,  "SendAdvanceTrajectory");
+  ok &= resolveSymbol(EraseAllTrajectories_,   "EraseAllTrajectories");
+  ok &= resolveSymbol(SwitchTrajectoryTorque_, "SwitchTrajectoryTorque");
+  ok &= resolveSymbol(SetTorqueZero_,            "SetTorqueZero");
+  ok &= resolveSymbol(SendAngularTorqueCommand_,  "SendAngularTorqueCommand");
 
   if (!ok) {
     dlclose(api_handle_);
@@ -481,29 +516,25 @@ bool Gen2HardwareInterface::loadApiLibrary()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  resolveSymbol  (private template)
+//  resolveSymbol
 // ─────────────────────────────────────────────────────────────────────────────
 template <typename FnPtr>
 bool Gen2HardwareInterface::resolveSymbol(FnPtr & fn, const char * symbol_name)
 {
-  dlerror();  // clear any previous error
+  dlerror();
   void * sym = dlsym(api_handle_, symbol_name);
   const char * err = dlerror();
   if (err || !sym) {
-    RCLCPP_FATAL(LOGGER, "Failed to resolve symbol '%s' from Gen2 API library: %s",
+    RCLCPP_FATAL(LOGGER, "Failed to resolve symbol '%s': %s",
       symbol_name, err ? err : "(unknown)");
     return false;
   }
-  // Strict-aliasing-safe cast via memcpy
   memcpy(&fn, &sym, sizeof(FnPtr));
   return true;
 }
 
 }  // namespace kortex_driver
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  Plugin registration
-// ─────────────────────────────────────────────────────────────────────────────
 #include "pluginlib/class_list_macros.hpp"
 
 PLUGINLIB_EXPORT_CLASS(

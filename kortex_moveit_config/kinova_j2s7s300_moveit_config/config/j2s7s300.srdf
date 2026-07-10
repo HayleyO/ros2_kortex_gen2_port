@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SRDF for j2s7s300 + Robotiq 2F-85 (serial).
+
+  Adapted from kinova_gen3_7dof_robotiq_2f_85_moveit_config/config/gen3.srdf
+  Original: Kinovarobotics/ros2_kortex (Apache 2.0)
+  Modifications: AABL Lab
+    - Link names updated for j2s7s300 (link_base, link_1..link_7 instead of
+      base_link, shoulder_link, etc.)
+    - Home/Retract states updated for j2s7s300 kinematics
+    - No bracelet_link — j2s7s300 uses link_7 as the last arm link
+    - Disable collisions updated for j2s7s300 link names
+
+  NOTE: disable_collisions list here covers obvious adjacent/never pairs.
+  Run MoveIt Setup Assistant on a working system to generate a more complete
+  list via the ACM generator.
+-->
+<robot name="j2s7s300">
+
+  <!-- Planning Groups -->
+  <group name="manipulator">
+    <chain base_link="link_base" tip_link="end_effector_link"/>
+  </group>
+  <group name="gripper">
+    <joint name="robotiq_85_base_joint"/>
+    <joint name="robotiq_85_left_inner_knuckle_joint"/>
+    <joint name="robotiq_85_left_knuckle_joint"/>
+    <joint name="robotiq_85_left_finger_joint"/>
+    <joint name="robotiq_85_left_finger_tip_joint"/>
+    <joint name="robotiq_85_right_inner_knuckle_joint"/>
+    <joint name="robotiq_85_right_knuckle_joint"/>
+    <joint name="robotiq_85_right_finger_joint"/>
+    <joint name="robotiq_85_right_finger_tip_joint"/>
+  </group>
+
+  <!-- Group States -->
+  <group_state name="Home" group="manipulator">
+    <!-- j2s7s300 home position in radians (from kinova-ros default) -->
+    <joint name="joint_1" value="0.0"/>
+    <joint name="joint_2" value="2.9"/>
+    <joint name="joint_3" value="0.0"/>
+    <joint name="joint_4" value="1.3"/>
+    <joint name="joint_5" value="4.2"/>
+    <joint name="joint_6" value="1.4"/>
+    <joint name="joint_7" value="0.0"/>
+  </group_state>
+
+  <group_state name="Vertical" group="manipulator">
+    <joint name="joint_1" value="0.0"/>
+    <joint name="joint_2" value="0.0"/>
+    <joint name="joint_3" value="0.0"/>
+    <joint name="joint_4" value="0.0"/>
+    <joint name="joint_5" value="0.0"/>
+    <joint name="joint_6" value="0.0"/>
+    <joint name="joint_7" value="0.0"/>
+  </group_state>
+
+  <group_state name="Open" group="gripper">
+    <joint name="robotiq_85_left_knuckle_joint" value="0"/>
+  </group_state>
+  <group_state name="Close" group="gripper">
+    <joint name="robotiq_85_left_knuckle_joint" value="0.8"/>
+  </group_state>
+
+  <!-- End Effector -->
+  <end_effector name="gripper" parent_link="end_effector_link" group="gripper"/>
+
+  <!-- Passive Joints (mimic joints in Robotiq 2F-85) -->
+  <passive_joint name="robotiq_85_left_inner_knuckle_joint"/>
+  <passive_joint name="robotiq_85_left_finger_tip_joint"/>
+  <passive_joint name="robotiq_85_right_inner_knuckle_joint"/>
+  <passive_joint name="robotiq_85_right_knuckle_joint"/>
+  <passive_joint name="robotiq_85_right_finger_tip_joint"/>
+
+  <!-- Disable Collisions — arm links -->
+  <disable_collisions link1="link_base" link2="link_1" reason="Adjacent"/>
+  <disable_collisions link1="link_base" link2="link_2" reason="Never"/>
+  <disable_collisions link1="link_base" link2="link_3" reason="Never"/>
+  <disable_collisions link1="link_1" link2="link_2" reason="Adjacent"/>
+  <disable_collisions link1="link_1" link2="link_3" reason="Never"/>
+  <disable_collisions link1="link_1" link2="link_4" reason="Never"/>
+  <disable_collisions link1="link_2" link2="link_3" reason="Adjacent"/>
+  <disable_collisions link1="link_2" link2="link_4" reason="Never"/>
+  <disable_collisions link1="link_2" link2="link_5" reason="Never"/>
+  <disable_collisions link1="link_3" link2="link_4" reason="Adjacent"/>
+  <disable_collisions link1="link_3" link2="link_5" reason="Never"/>
+  <disable_collisions link1="link_3" link2="link_6" reason="Never"/>
+  <disable_collisions link1="link_4" link2="link_5" reason="Adjacent"/>
+  <disable_collisions link1="link_4" link2="link_6" reason="Never"/>
+  <disable_collisions link1="link_4" link2="link_7" reason="Never"/>
+  <disable_collisions link1="link_5" link2="link_6" reason="Adjacent"/>
+  <disable_collisions link1="link_5" link2="link_7" reason="Never"/>
+  <disable_collisions link1="link_6" link2="link_7" reason="Adjacent"/>
+
+  <!-- Disable Collisions — link_7 (hand) and Robotiq -->
+  <disable_collisions link1="link_7" link2="robotiq_85_base_link" reason="Adjacent"/>
+  <disable_collisions link1="link_7" link2="robotiq_85_left_finger_link" reason="Never"/>
+  <disable_collisions link1="link_7" link2="robotiq_85_left_finger_tip_link" reason="Never"/>
+  <disable_collisions link1="link_7" link2="robotiq_85_left_inner_knuckle_link" reason="Never"/>
+  <disable_collisions link1="link_7" link2="robotiq_85_left_knuckle_link" reason="Never"/>
+  <disable_collisions link1="link_7" link2="robotiq_85_right_finger_link" reason="Never"/>
+  <disable_collisions link1="link_7" link2="robotiq_85_right_finger_tip_link" reason="Never"/>
+  <disable_collisions link1="link_7" link2="robotiq_85_right_inner_knuckle_link" reason="Never"/>
+  <disable_collisions link1="link_7" link2="robotiq_85_right_knuckle_link" reason="Never"/>
+
+  <!-- Disable Collisions — Robotiq internal -->
+  <disable_collisions link1="robotiq_85_base_link" link2="robotiq_85_left_inner_knuckle_link" reason="Adjacent"/>
+  <disable_collisions link1="robotiq_85_base_link" link2="robotiq_85_left_knuckle_link" reason="Adjacent"/>
+  <disable_collisions link1="robotiq_85_base_link" link2="robotiq_85_right_inner_knuckle_link" reason="Adjacent"/>
+  <disable_collisions link1="robotiq_85_base_link" link2="robotiq_85_right_knuckle_link" reason="Adjacent"/>
+  <disable_collisions link1="robotiq_85_base_link" link2="robotiq_85_left_finger_link" reason="Never"/>
+  <disable_collisions link1="robotiq_85_base_link" link2="robotiq_85_left_finger_tip_link" reason="Never"/>
+  <disable_collisions link1="robotiq_85_base_link" link2="robotiq_85_right_finger_link" reason="Never"/>
+  <disable_collisions link1="robotiq_85_base_link" link2="robotiq_85_right_finger_tip_link" reason="Never"/>
+  <disable_collisions link1="robotiq_85_left_knuckle_link" link2="robotiq_85_left_finger_link" reason="Adjacent"/>
+  <disable_collisions link1="robotiq_85_left_finger_link" link2="robotiq_85_left_finger_tip_link" reason="Adjacent"/>
+  <disable_collisions link1="robotiq_85_left_finger_tip_link" link2="robotiq_85_left_inner_knuckle_link" reason="Default"/>
+  <disable_collisions link1="robotiq_85_right_knuckle_link" link2="robotiq_85_right_finger_link" reason="Adjacent"/>
+  <disable_collisions link1="robotiq_85_right_finger_link" link2="robotiq_85_right_finger_tip_link" reason="Adjacent"/>
+  <disable_collisions link1="robotiq_85_right_finger_tip_link" link2="robotiq_85_right_inner_knuckle_link" reason="Default"/>
+
+  <!-- Disable Collisions — link_6 and Robotiq (close proximity) -->
+  <disable_collisions link1="link_6" link2="robotiq_85_base_link" reason="Never"/>
+  <disable_collisions link1="link_6" link2="robotiq_85_left_knuckle_link" reason="Never"/>
+  <disable_collisions link1="link_6" link2="robotiq_85_right_knuckle_link" reason="Never"/>
+  <disable_collisions link1="link_5" link2="robotiq_85_base_link" reason="Never"/>
+
+</robot>

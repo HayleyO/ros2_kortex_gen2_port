@@ -27,6 +27,7 @@ find_package(hardware_interface REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(kortex_api REQUIRED)
+find_package(std_srvs REQUIRED)
 
 #Current: only support Linux x86_64
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
@@ -78,6 +79,7 @@ target_link_libraries(
   rclcpp::rclcpp
   dl
 )
+ament_target_dependencies(${PROJECT_NAME} std_srvs)
 # kortex_api is a header-only ament package (no exported CMake target), so its
 # headers are added as SYSTEM includes the way "SYSTEM kortex_api" used to.
 target_include_directories(
@@ -120,5 +122,6 @@ ament_export_dependencies(
   kortex_api
   pluginlib
   rclcpp
+  std_srvs
 )
 ament_package()

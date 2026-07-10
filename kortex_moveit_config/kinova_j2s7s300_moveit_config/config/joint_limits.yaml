@@ -1,0 +1,46 @@
+# Joint limits for j2s7s300.
+# Velocity limits from kinova-ros j2s7s300.xacro (noetic-devel):
+#   Joints 1-4: 36 deg/s = 0.6283 rad/s
+#   Joints 5-7: 48 deg/s = 0.8378 rad/s
+# has_position_limits false for all — all joints are continuous.
+# Acceleration limits are conservative estimates.
+
+default_velocity_scaling_factor: 0.1
+default_acceleration_scaling_factor: 0.1
+
+joint_limits:
+  joint_1:
+    has_velocity_limits: true
+    max_velocity: 0.6283
+    has_acceleration_limits: true
+    max_acceleration: 0.5
+  joint_2:
+    has_velocity_limits: true
+    max_velocity: 0.6283
+    has_acceleration_limits: true
+    max_acceleration: 0.5
+  joint_3:
+    has_velocity_limits: true
+    max_velocity: 0.6283
+    has_acceleration_limits: true
+    max_acceleration: 0.5
+  joint_4:
+    has_velocity_limits: true
+    max_velocity: 0.6283
+    has_acceleration_limits: true
+    max_acceleration: 0.5
+  joint_5:
+    has_velocity_limits: true
+    max_velocity: 0.8378
+    has_acceleration_limits: true
+    max_acceleration: 0.5
+  joint_6:
+    has_velocity_limits: true
+    max_velocity: 0.8378
+    has_acceleration_limits: true
+    max_acceleration: 0.5
+  joint_7:
+    has_velocity_limits: true
+    max_velocity: 0.8378
+    has_acceleration_limits: true
+    max_acceleration: 0.5
